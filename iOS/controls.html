@@ -1,0 +1,637 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<style>
+  :root {
+    --btn-bg: rgba(255,255,255,0.26);
+    --btn-bg-pressed: rgba(255,255,255,0.46);
+    --btn-border: rgba(255,255,255,0.36);
+    --btn-border-pressed: rgba(255,255,255,0.56);
+    --joy-bg: rgba(255,255,255,0.14);
+    --knob-bg: rgba(255,255,255,0.26);
+    --knob-border: rgba(255,255,255,0.36);
+    --label: rgba(255,255,255,0.95);
+    --accent: #ffb340;
+  }
+  html, body {
+    margin: 0; padding: 0; width: 100%; height: 100%;
+    background: transparent; overflow: hidden;
+    -webkit-user-select: none; user-select: none;
+    -webkit-touch-callout: none;
+    -webkit-tap-highlight-color: transparent;
+    touch-action: none;
+    font-family: -apple-system, "SF Pro Rounded", "SF Pro Text", sans-serif;
+  }
+  #stage { position: absolute; inset: 0; pointer-events: none; }
+
+  .circle {
+    position: absolute;
+    border-radius: 50%;
+    border: 1px solid var(--btn-border);
+    background: var(--btn-bg);
+    box-sizing: border-box;
+    display: flex; align-items: center; justify-content: center;
+    color: var(--label);
+    font-size: 17px;
+    font-weight: 600;
+    text-shadow: 0 0 2px rgba(0,0,0,0.65), 0 1px 1px rgba(0,0,0,0.55);
+    pointer-events: auto;
+    transition: background 0.06s ease, border-color 0.06s ease,
+                transform 0.06s ease;
+  }
+  .circle.pressed {
+    background: var(--btn-bg-pressed);
+    border-color: var(--btn-border-pressed);
+    transform: scale(0.94);
+  }
+
+  #joystick { background: var(--joy-bg); border-color: var(--knob-border); }
+
+  #knob {
+    position: absolute;
+    border-radius: 50%;
+    border: 1px solid var(--knob-border);
+    background: var(--knob-bg);
+    box-sizing: border-box;
+    pointer-events: none;
+    transform: translate(-50%, -50%);
+    transition: transform 0.04s linear;
+  }
+
+  .circle.editing, #joystick.editing {
+    border-style: dashed;
+    border-color: rgba(255,255,255,0.28);
+  }
+  .circle.selected, #joystick.selected {
+    border-style: solid;
+    border-color: var(--accent);
+    border-width: 2px;
+  }
+
+  #editbar {
+    position: absolute;
+    left: 0; right: 0; bottom: 0;
+    background: rgba(20,20,24,0.94);
+    color: #fff;
+    border-top: 1px solid rgba(255,255,255,0.10);
+    padding: 0 16px calc(12px + env(safe-area-inset-bottom, 0px));
+    display: none;
+    flex-direction: column;
+    gap: 10px;
+    pointer-events: auto;
+    font-size: 13px;
+    touch-action: none;
+  }
+  #editbar.active { display: flex; }
+
+  #editbar .grabber {
+    height: 30px;
+    margin: 0 -16px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    cursor: grab;
+    touch-action: none;
+  }
+  #editbar .grabber:active { cursor: grabbing; }
+  #editbar .grabber::before {
+    content: '';
+    width: 44px;
+    height: 5px;
+    border-radius: 3px;
+    background: rgba(255,255,255,0.38);
+  }
+
+  #editbar .row { display: flex; align-items: center; gap: 10px; }
+  #editbar .row label { min-width: 72px; opacity: 0.6; }
+  #editbar input[type=range] {
+    flex: 1;
+    -webkit-appearance: none;
+    height: 4px;
+    border-radius: 2px;
+    background: rgba(255,255,255,0.20);
+    outline: none;
+  }
+  #editbar input[type=range]::-webkit-slider-thumb {
+    -webkit-appearance: none;
+    width: 20px; height: 20px;
+    border-radius: 50%;
+    background: #fff;
+  }
+  #editbar .actions { display: flex; gap: 8px; justify-content: flex-end; }
+  #editbar button {
+    background: rgba(255,255,255,0.12);
+    color: #fff;
+    border: none;
+    border-radius: 10px;
+    padding: 8px 18px;
+    font-size: 14px;
+    font-weight: 500;
+    -webkit-tap-highlight-color: transparent;
+  }
+  #editbar button.primary { background: #0a84ff; }
+  #editbar .hint {
+    text-align: center;
+    opacity: 0.5;
+    font-size: 12px;
+    padding: 6px 0 2px;
+  }
+</style>
+</head>
+<body>
+<div id="stage">
+  <div id="joystick" class="circle"></div>
+  <div id="knob"></div>
+</div>
+<div id="editbar">
+  <div class="grabber" id="editGrabber"></div>
+  <div class="hint" id="editHint">Drag handle to move panel · Drag a control to reposition</div>
+  <div class="row">
+    <label>Size</label>
+    <input type="range" id="sizeRange" min="0.03" max="0.18" step="0.005">
+    <span id="sizeValue" style="min-width:42px;text-align:right;">0.10</span>
+  </div>
+  <div class="row">
+    <label>Opacity</label>
+    <input type="range" id="opacityRange" min="0" max="1" step="0.01">
+    <span id="opacityValue" style="min-width:42px;text-align:right;">0.26</span>
+  </div>
+  <div class="actions">
+    <button id="btnCancel">Cancel</button>
+    <button id="btnSave" class="primary">Save</button>
+  </div>
+</div>
+<script>
+'use strict';
+
+const EDITBAR_POS_KEY = 'otw_editbar_top_ratio';
+const DEFAULT_OPACITY = 0.26;
+
+const DEFAULT_CONFIG = {
+  configVersion: 2,
+  uiOpacity: DEFAULT_OPACITY,
+  joystick: { x: 0.16, y: 0.78, r: 0.10, deadzone: 0.20, knobRatio: 0.42 },
+  buttons: [
+    { key: 'B',     label: 'X', x: 0.775, y: 0.685, r: 0.055 },
+    { key: 'A',     label: 'Z', x: 0.775, y: 0.910, r: 0.055 },
+    { key: 'START', label: 'C', x: 0.905, y: 0.798, r: 0.055 },
+  ],
+};
+
+let CONFIG = (window.__CONFIG__ && window.__CONFIG__.joystick && window.__CONFIG__.buttons)
+  ? JSON.parse(JSON.stringify(window.__CONFIG__))
+  : JSON.parse(JSON.stringify(DEFAULT_CONFIG));
+
+if (CONFIG.configVersion !== 2) {
+  CONFIG.uiOpacity = DEFAULT_OPACITY;
+  CONFIG.configVersion = 2;
+} else {
+  CONFIG.uiOpacity = (typeof CONFIG.uiOpacity === 'number')
+    ? Math.max(0, Math.min(1, CONFIG.uiOpacity))
+    : DEFAULT_OPACITY;
+}
+CONFIG.joystick = Object.assign({ deadzone: 0.20, knobRatio: 0.42 }, CONFIG.joystick);
+CONFIG.buttons = CONFIG.buttons.map(b => ({
+  key: 'A', label: '?', x: 0.8, y: 0.8, r: 0.055, ...b
+}));
+
+const stage = document.getElementById('stage');
+const joystickEl = document.getElementById('joystick');
+const knobEl = document.getElementById('knob');
+const editbar = document.getElementById('editbar');
+const editGrabber = document.getElementById('editGrabber');
+const sizeRange = document.getElementById('sizeRange');
+const sizeValue = document.getElementById('sizeValue');
+const opacityRange = document.getElementById('opacityRange');
+const opacityValue = document.getElementById('opacityValue');
+const editHint = document.getElementById('editHint');
+
+let buttonEls = [];
+let joystickCenter = { x: 0, y: 0, r: 0 };
+let editMode = false;
+let snapshot = null;
+let selected = null;
+let dragState = null;
+let editbarDrag = null;
+const dirs = { LEFT: false, RIGHT: false, UP: false, DOWN: false };
+let joystickPointer = null;
+
+function applyOpacity() {
+  const o = Math.max(0, Math.min(1, CONFIG.uiOpacity));
+  const a = v => Math.max(0, Math.min(1, v)).toFixed(3);
+  const s = document.documentElement.style;
+
+  s.setProperty('--btn-bg',             `rgba(255,255,255,${a(o)})`);
+  s.setProperty('--btn-bg-pressed',     `rgba(255,255,255,${a(o + 0.20)})`);
+  s.setProperty('--btn-border',         `rgba(255,255,255,${a(o + 0.10)})`);
+  s.setProperty('--btn-border-pressed', `rgba(255,255,255,${a(o + 0.30)})`);
+  s.setProperty('--joy-bg',             `rgba(255,255,255,${a(o * 0.55)})`);
+  s.setProperty('--knob-bg',            `rgba(255,255,255,${a(o)})`);
+  s.setProperty('--knob-border',        `rgba(255,255,255,${a(o + 0.10)})`);
+}
+
+function postKey(name, pressed) {
+  try {
+    window.webkit.messageHandlers.gbkey.postMessage({ key: name, pressed: pressed });
+  } catch (e) { console.log('[gbkey]', name, pressed); }
+}
+
+function postConfig() {
+  try {
+    window.webkit.messageHandlers.gbconfig.postMessage(CONFIG);
+  } catch (e) { console.log('[gbconfig]', e); }
+}
+
+function postEditDone(save) {
+  try {
+    window.webkit.messageHandlers.gbeditdone.postMessage({ save: save });
+  } catch (e) { console.log('[gbeditdone]', e); }
+}
+
+function restoreEditbarPos() {
+  const raw = localStorage.getItem(EDITBAR_POS_KEY);
+  if (raw === null) {
+    editbar.style.top = '';
+    editbar.style.bottom = '';
+    return;
+  }
+  const ratio = parseFloat(raw);
+  if (!isFinite(ratio)) return;
+  const h = window.innerHeight;
+  const ebH = editbar.offsetHeight || 180;
+  let top = Math.round(ratio * h);
+  top = Math.max(20, Math.min(h - ebH - 4, top));
+  editbar.style.top = top + 'px';
+  editbar.style.bottom = 'auto';
+}
+
+function saveEditbarPos() {
+  const rect = editbar.getBoundingClientRect();
+  const h = window.innerHeight;
+  if (h <= 0) return;
+  localStorage.setItem(EDITBAR_POS_KEY, (rect.top / h).toFixed(4));
+}
+
+editGrabber.addEventListener('pointerdown', e => {
+  try { editGrabber.setPointerCapture(e.pointerId); } catch (err) {}
+  const rect = editbar.getBoundingClientRect();
+  editbar.style.top = rect.top + 'px';
+  editbar.style.bottom = 'auto';
+  editbarDrag = {
+    pointerId: e.pointerId,
+    startY: e.clientY,
+    origTop: rect.top,
+    ebH: editbar.offsetHeight,
+    screenH: window.innerHeight,
+  };
+  e.preventDefault();
+});
+
+editGrabber.addEventListener('pointermove', e => {
+  if (!editbarDrag) return;
+  const dy = e.clientY - editbarDrag.startY;
+  let nt = editbarDrag.origTop + dy;
+  const minTop = 20;
+  const maxTop = editbarDrag.screenH - editbarDrag.ebH - 4;
+  nt = Math.max(minTop, Math.min(maxTop, nt));
+  editbar.style.top = nt + 'px';
+});
+
+const endEditbarDrag = e => {
+  if (!editbarDrag) return;
+  editbarDrag = null;
+  saveEditbarPos();
+};
+editGrabber.addEventListener('pointerup', endEditbarDrag);
+editGrabber.addEventListener('pointercancel', endEditbarDrag);
+
+function applySelection() {
+  joystickEl.classList.toggle('selected',
+    !!selected && selected.type === 'joystick');
+  buttonEls.forEach(({ el, index }) => {
+    el.classList.toggle('selected',
+      !!selected && selected.type === 'button' && selected.index === index);
+  });
+  updateSizeUI();
+}
+
+function updateSizeUI() {
+  if (!selected) {
+    sizeRange.disabled = true;
+    editHint.textContent = 'Drag handle to move panel · Drag a control to reposition';
+    return;
+  }
+  sizeRange.disabled = false;
+  let r;
+  if (selected.type === 'joystick') {
+    r = CONFIG.joystick.r;
+    sizeRange.min = 0.05; sizeRange.max = 0.18;
+    editHint.textContent = 'Joystick selected';
+  } else {
+    r = CONFIG.buttons[selected.index].r;
+    sizeRange.min = 0.03; sizeRange.max = 0.12;
+    const label = CONFIG.buttons[selected.index].label || '?';
+    editHint.textContent = 'Button "' + label + '" selected';
+  }
+  sizeRange.value = r;
+  sizeValue.textContent = Number(r).toFixed(3);
+}
+
+function layout() {
+  const w = window.innerWidth, h = window.innerHeight;
+  const js = CONFIG.joystick;
+  const jR = js.r * w;
+  joystickCenter = { x: js.x * w, y: js.y * h, r: jR };
+
+  joystickEl.style.left   = (joystickCenter.x - jR) + 'px';
+  joystickEl.style.top    = (joystickCenter.y - jR) + 'px';
+  joystickEl.style.width  = (jR * 2) + 'px';
+  joystickEl.style.height = (jR * 2) + 'px';
+  joystickEl.classList.toggle('editing', editMode);
+
+  const kR = jR * js.knobRatio;
+  knobEl.style.width  = (kR * 2) + 'px';
+  knobEl.style.height = (kR * 2) + 'px';
+  knobEl.style.left   = joystickCenter.x + 'px';
+  knobEl.style.top    = joystickCenter.y + 'px';
+  if (!dragState || dragState.type !== 'joystick') {
+    knobEl.style.transform = 'translate(-50%, -50%)';
+  }
+
+  stage.querySelectorAll('.btn').forEach(el => el.remove());
+  buttonEls = [];
+  CONFIG.buttons.forEach((b, i) => {
+    const r = b.r * w;
+    const el = document.createElement('div');
+    el.className = 'circle btn' + (editMode ? ' editing' : '');
+    el.textContent = b.label || '?';
+    el.dataset.key = b.key;
+    el.dataset.index = i;
+    el.style.left   = (b.x * w - r) + 'px';
+    el.style.top    = (b.y * h - r) + 'px';
+    el.style.width  = (r * 2) + 'px';
+    el.style.height = (r * 2) + 'px';
+    stage.appendChild(el);
+    buttonEls.push({ el, index: i });
+  });
+  bindControls();
+  applySelection();
+}
+
+function attachPointer(el, onDown, onMove, onUp) {
+  el.addEventListener('pointerdown', e => {
+    try { el.setPointerCapture(e.pointerId); } catch (err) {}
+    onDown(e);
+    e.preventDefault();
+  });
+  el.addEventListener('pointermove', e => { onMove(e); });
+  const finish = e => {
+    try { el.releasePointerCapture(e.pointerId); } catch (err) {}
+    onUp(e);
+  };
+  el.addEventListener('pointerup', finish);
+  el.addEventListener('pointercancel', finish);
+}
+
+function bindControls() {
+  joystickPointer = null;
+
+  attachPointer(joystickEl,
+    e => {
+      if (editMode) { startDrag('joystick', -1, joystickEl, e); }
+    },
+    e => {
+      if (dragState && dragState.type === 'joystick') { handleDragMove(e); }
+    },
+    e => {
+      if (dragState && dragState.type === 'joystick') { handleDragEnd(e); }
+    }
+  );
+
+  buttonEls.forEach(({ el, index }) => {
+    let activePointer = null;
+    attachPointer(el,
+      e => {
+        if (editMode) { startDrag('button', index, el, e); return; }
+        activePointer = e.pointerId;
+        el.classList.add('pressed');
+        postKey(el.dataset.key, true);
+      },
+      e => {
+        if (dragState && dragState.type === 'button' && dragState.index === index) {
+          handleDragMove(e);
+        }
+      },
+      e => {
+        if (dragState && dragState.type === 'button' && dragState.index === index) {
+          handleDragEnd(e);
+          return;
+        }
+        if (e.pointerId === activePointer) {
+          activePointer = null;
+          el.classList.remove('pressed');
+          postKey(el.dataset.key, false);
+        }
+      }
+    );
+  });
+}
+
+function startDrag(type, index, el, e) {
+  let origX, origY;
+  if (type === 'joystick') {
+    origX = CONFIG.joystick.x; origY = CONFIG.joystick.y;
+  } else {
+    origX = CONFIG.buttons[index].x; origY = CONFIG.buttons[index].y;
+  }
+  selected = { type, index };
+  applySelection();
+
+  dragState = {
+    type, index, el,
+    pointerId: e.pointerId,
+    startX: e.clientX, startY: e.clientY,
+    origX, origY,
+    w: window.innerWidth, h: window.innerHeight,
+    moved: false,
+  };
+}
+
+function handleDragMove(e) {
+  if (!dragState) return;
+  const dx = e.clientX - dragState.startX;
+  const dy = e.clientY - dragState.startY;
+  if (Math.abs(dx) > 3 || Math.abs(dy) > 3) dragState.moved = true;
+
+  let nx = dragState.origX + dx / dragState.w;
+  let ny = dragState.origY + dy / dragState.h;
+  nx = Math.max(0.03, Math.min(0.97, nx));
+  ny = Math.max(0.03, Math.min(0.97, ny));
+
+  if (dragState.type === 'joystick') {
+    CONFIG.joystick.x = nx; CONFIG.joystick.y = ny;
+    const jR = CONFIG.joystick.r * dragState.w;
+    const cx = nx * dragState.w, cy = ny * dragState.h;
+    joystickEl.style.left = (cx - jR) + 'px';
+    joystickEl.style.top  = (cy - jR) + 'px';
+    knobEl.style.left = cx + 'px';
+    knobEl.style.top  = cy + 'px';
+  } else {
+    CONFIG.buttons[dragState.index].x = nx;
+    CONFIG.buttons[dragState.index].y = ny;
+    const b = CONFIG.buttons[dragState.index];
+    const r = b.r * dragState.w;
+    const cx = nx * dragState.w, cy = ny * dragState.h;
+    dragState.el.style.left = (cx - r) + 'px';
+    dragState.el.style.top  = (cy - r) + 'px';
+  }
+}
+
+function handleDragEnd(e) {
+  if (!dragState) return;
+  const moved = dragState.moved;
+  dragState = null;
+  if (moved) layout();
+}
+
+function updateJoystick(cx, cy) {
+  let dx = cx - joystickCenter.x;
+  let dy = cy - joystickCenter.y;
+  const dist = Math.hypot(dx, dy);
+  const maxDist = joystickCenter.r * 0.65;
+  if (dist > maxDist && dist > 0) {
+    dx = dx / dist * maxDist;
+    dy = dy / dist * maxDist;
+  }
+  knobEl.style.transform =
+    `translate(calc(-50% + ${dx}px), calc(-50% + ${dy}px))`;
+
+  const dz = joystickCenter.r * CONFIG.joystick.deadzone;
+  const next = {
+    LEFT:  dx < -dz,
+    RIGHT: dx >  dz,
+    UP:    dy < -dz,
+    DOWN:  dy >  dz,
+  };
+  for (const k in next) {
+    if (next[k] !== dirs[k]) { dirs[k] = next[k]; postKey(k, next[k]); }
+  }
+}
+
+function releaseJoystick() {
+  knobEl.style.transform = 'translate(-50%, -50%)';
+  for (const k in dirs) {
+    if (dirs[k]) { dirs[k] = false; postKey(k, false); }
+  }
+}
+
+sizeRange.addEventListener('input', e => {
+  if (!selected) return;
+  const r = parseFloat(e.target.value);
+  if (selected.type === 'joystick') CONFIG.joystick.r = r;
+  else CONFIG.buttons[selected.index].r = r;
+  sizeValue.textContent = r.toFixed(3);
+  layout();
+});
+
+opacityRange.addEventListener('input', e => {
+  CONFIG.uiOpacity = parseFloat(e.target.value);
+  opacityValue.textContent = CONFIG.uiOpacity.toFixed(2);
+  applyOpacity();
+});
+
+function syncOpacityUI() {
+  opacityRange.value = CONFIG.uiOpacity;
+  opacityValue.textContent = CONFIG.uiOpacity.toFixed(2);
+}
+
+function enterEditMode() {
+  if (editMode) return;
+  editMode = true;
+  snapshot = JSON.parse(JSON.stringify(CONFIG));
+  editbar.classList.add('active');
+  restoreEditbarPos();
+  syncOpacityUI();
+  layout();
+}
+
+function exitEditMode(save) {
+  if (!editMode) return;
+  editMode = false;
+  editbar.classList.remove('active');
+  if (!save && snapshot) {
+    CONFIG = snapshot;
+    applyOpacity();
+  }
+  snapshot = null;
+  selected = null;
+  dragState = null;
+  layout();
+  if (save) postConfig();
+  postEditDone(save);
+}
+
+document.getElementById('btnSave').addEventListener('click', () => exitEditMode(true));
+document.getElementById('btnCancel').addEventListener('click', () => exitEditMode(false));
+
+window.__enterEditMode = enterEditMode;
+window.__exitEditMode = exitEditMode;
+
+function inButtonCircle(x, y) {
+  for (let i = 0; i < CONFIG.buttons.length; i++) {
+    const b = CONFIG.buttons[i];
+    const r = b.r * window.innerWidth;
+    const cx = b.x * window.innerWidth;
+    const cy = b.y * window.innerHeight;
+    if (Math.hypot(x - cx, y - cy) <= r) return true;
+  }
+  return false;
+}
+
+document.addEventListener('pointerdown', e => {
+  if (editMode) return;
+  if (joystickPointer !== null) return;
+  if (inButtonCircle(e.clientX, e.clientY)) return;
+  const jR2 = joystickCenter.r * 2;
+  if (Math.hypot(e.clientX - joystickCenter.x, e.clientY - joystickCenter.y) <= jR2) {
+    joystickPointer = e.pointerId;
+    joystickEl.classList.add('pressed');
+    updateJoystick(e.clientX, e.clientY);
+    e.stopPropagation();
+    e.preventDefault();
+  }
+}, true);
+
+document.addEventListener('pointermove', e => {
+  if (e.pointerId !== joystickPointer) return;
+  updateJoystick(e.clientX, e.clientY);
+  e.preventDefault();
+}, true);
+
+function releaseGlobalJoystick(e) {
+  if (e.pointerId !== joystickPointer) return;
+  joystickPointer = null;
+  joystickEl.classList.remove('pressed');
+  releaseJoystick();
+}
+document.addEventListener('pointerup', releaseGlobalJoystick, true);
+document.addEventListener('pointercancel', releaseGlobalJoystick, true);
+
+window.addEventListener('resize', () => {
+  if (editMode) restoreEditbarPos();
+  layout();
+});
+window.addEventListener('orientationchange', () => {
+  setTimeout(() => {
+    if (editMode) restoreEditbarPos();
+    layout();
+  }, 100);
+});
+
+applyOpacity();
+layout();
+</script>
+</body>
+</html>
